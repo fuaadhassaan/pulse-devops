@@ -7,12 +7,12 @@ The aim was not only to make each part work but to **prove** that it works. Each
 
 | Claim | Proof |
 |---|---|
-| Image: 54 MB compressed, 0 CRITICAL CVEs, non-root, amd64 + arm64, signed | [Release workflow](../../actions/workflows/release.yml), [`cosign verify`](#verify-a-published-image) |
-| Zero-downtime rolling update **and** `kubectl rollout undo`: **0 failed requests out of 8,912** | [Transcript](docs/evidence/k8s-rollout-demo.txt), [workflow](../../actions/workflows/k8s-demo.yml) |
-| The observability stack starts, scrapes, ingests logs, and **the error-rate alert fires** on an injected incident | [Observability e2e](../../actions/workflows/observability-e2e.yml), [screenshots](#dashboards) |
+| Image: 54 MB compressed, 0 CRITICAL CVEs, non-root, amd64 + arm64, signed | [Release workflow](https://github.com/fuaadhassaan/pulse-devops/actions/workflows/release.yml), [`cosign verify`](#verify-a-published-image) |
+| Zero-downtime rolling update **and** `kubectl rollout undo`: **0 failed requests out of 8,912** | [Transcript](docs/evidence/k8s-rollout-demo.txt), [workflow](https://github.com/fuaadhassaan/pulse-devops/actions/workflows/k8s-demo.yml) |
+| The observability stack starts, scrapes, ingests logs, and **the error-rate alert fires** on an injected incident | [Observability e2e](https://github.com/fuaadhassaan/pulse-devops/actions/workflows/observability-e2e.yml), [screenshots](#dashboards) |
 | Alert rules fire, and stay quiet, exactly as intended | [promtool unit tests](observability/prometheus/tests/alerts.test.yml) |
 | Health script: exit codes, JSON, rotation, webhook | [20 behaviour tests](scripts/tests/test_system_health.sh) |
-| Terraform passes fmt, validate, tflint and a Trivy IaC scan | [CI workflow](../../actions/workflows/ci.yml) · AWS run: [Step 3](#evidence-of-a-real-apply-and-deploy) |
+| Terraform passes fmt, validate, tflint and a Trivy IaC scan | [CI workflow](https://github.com/fuaadhassaan/pulse-devops/actions/workflows/ci.yml) · AWS run: [Step 3](#evidence-of-a-real-apply-and-deploy) |
 
 ---
 
