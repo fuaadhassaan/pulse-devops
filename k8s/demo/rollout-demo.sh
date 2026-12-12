@@ -22,7 +22,7 @@ WORK="$(mktemp -d)"
 readonly WORK
 
 cleanup() {
-  [[ -n "${LOAD_PID:-}" ]] && kill "${LOAD_PID}" 2>/dev/null || true
+  if [[ -n "${LOAD_PID:-}" ]]; then kill "${LOAD_PID}" 2>/dev/null || true; fi
   rm -rf "${WORK}"
   if [[ "${CLEANUP:-0}" == 1 ]]; then k3d cluster delete "${CLUSTER}" >/dev/null 2>&1 || true; fi
 }
