@@ -12,6 +12,16 @@ fail=0
 ok() { printf '  ok   %s\n' "$1"; pass=$((pass + 1)); }
 bad() { printf '  FAIL %s\n' "$1"; fail=$((fail + 1)); }
 
+# assert DESCRIPTION COMMAND [ARGS...] -> passes when the command succeeds
+assert() {
+  local desc="$1"
+  shift
+  if "$@" >/dev/null; then ok "${desc}"; else bad "${desc}"; fi
+}
+
+rotation_ok() { [[ -f "${LOG}.1.gz" && -f "${LOG}.2.gz" && ! -e "${LOG}.3.gz" ]]; }
+one_line() { [[ "$(wc -l <"${LOG}")" -eq 1 ]]; }
+
 # expect_exit CODE DESCRIPTION -- ARGS...
 expect_exit() {
   local want="$1" desc="$2"

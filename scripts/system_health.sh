@@ -160,12 +160,19 @@ parse_args() {
     esac
   done
 
+  # Validate warning values before deriving anything from them: arithmetic on
+  # an unchecked string like "abc" would be evaluated as a variable name.
+  local name value
+  for name in CPU_WARN MEM_WARN DISK_WARN; do
+    value="${!name}"
+    is_percent "${value}" || die "${name} must be an integer between 1 and 100, got '${value}'"
+  done
+
   CPU_CRIT="${CPU_CRIT:-$(derive_critical "${CPU_WARN}")}"
   MEM_CRIT="${MEM_CRIT:-$(derive_critical "${MEM_WARN}")}"
   DISK_CRIT="${DISK_CRIT:-$(derive_critical "${DISK_WARN}")}"
 
-  local name value
-  for name in CPU_WARN MEM_WARN DISK_WARN CPU_CRIT MEM_CRIT DISK_CRIT; do
+  for name in CPU_CRIT MEM_CRIT DISK_CRIT; do
     value="${!name}"
     is_percent "${value}" || die "${name} must be an integer between 1 and 100, got '${value}'"
   done

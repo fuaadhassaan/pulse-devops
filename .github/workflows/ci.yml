@@ -1,0 +1,205 @@
+# Quality and security gates. Runs on every pull request, and is called by
+# release.yml before anything is pushed or deployed from main.
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "24"
+  IMAGE: pulse:ci
+
+jobs:
+  # ------------------------------------------------------------------ app
+  app:
+    name: App - lint, test, coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Lint (ESLint)
+        run: npm run lint
+      - name: Unit tests with coverage (fails under 80% lines)
+        run: npm run test:coverage | tee test-output.txt
+      - name: Coverage summary
+        if: always()
+        run: |
+          {
+            echo "### Test coverage"
+            echo '```'
+            sed -n '/start of coverage report/,/end of coverage report/p' test-output.txt | sed 's/^ℹ //'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: coverage-lcov
+          path: app/lcov.info
+          retention-days: 14
+      - name: Dependency audit (production deps, high+)
+        run: npm audit --omit=dev --audit-level=high
+
+  # ------------------------------------------- semver must move with the code
+  version-bump:
+    name: Version bump check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Require a higher app/package.json version when the image changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if ! git diff --quiet "$BASE_SHA" HEAD -- app/src app/package.json app/package-lock.json Dockerfile .dockerignore; then
+            new=$(jq -r .version app/package.json)
+            old=$(git show "$BASE_SHA:app/package.json" 2>/dev/null | jq -r .version || echo "0.0.0")
+            highest=$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -1)
+            if [[ "$new" == "$old" || "$highest" != "$new" ]]; then
+              echo "::error file=app/package.json::Image contents changed but version is still $old. Bump it (semver): released tags are immutable."
+              exit 1
+            fi
+            echo "Version bump OK: $old -> $new"
+          else
+            echo "Image contents unchanged; no version bump needed."
+          fi
+
+  # ------------------------------------------------- static analysis/linting
+  lint:
+    name: Lint - Dockerfile, shell, workflows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: hadolint
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: warning
+      - name: shellcheck (every *.sh in the repo)
+        run: |
+          shellcheck --version | head -2
+          git ls-files '*.sh' | xargs shellcheck --severity=style
+          echo "Checked: $(git ls-files '*.sh' | tr '\n' ' ')"
+      - name: actionlint
+        run: |
+          curl -fsSL https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz | tar xz actionlint
+          ./actionlint -color
+
+  # --------------------------------------------- image build + vuln scanning
+  image:
+    name: Image - build, scan, smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write # upload Trivy SARIF to the Security tab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build (amd64, loaded into the local daemon)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: ${{ env.IMAGE }}
+          build-args: |
+            APP_VERSION=0.0.0-ci.${{ github.run_number }}
+            VCS_REF=${{ github.sha }}
+          cache-from: type=gha,scope=ci
+          cache-to: type=gha,scope=ci,mode=max
+
+      - name: Trivy - fail on CRITICAL vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          scanners: vuln
+          severity: CRITICAL
+          exit-code: "1"
+          format: table
+          trivyignores: .trivyignore
+      - name: Trivy - full report (HIGH and below, informational) to the Security tab
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          scanners: vuln
+          severity: LOW,MEDIUM,HIGH,CRITICAL
+          exit-code: "0"
+          format: sarif
+          output: trivy-image.sarif
+          skip-setup-trivy: true
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
+
+      - name: Smoke test the container
+        run: |
+          set -euo pipefail
+          docker run -d --name smoke -p 8080:8080 --read-only --cap-drop ALL "$IMAGE"
+          for _ in $(seq 1 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' smoke)
+            [[ "$status" == healthy ]] && break
+            sleep 2
+          done
+          echo "Docker HEALTHCHECK status: $status"
+          [[ "$status" == healthy ]]
+          curl -fsS localhost:8080/ | tee /dev/stderr | jq -e '.message == "Hello from DevOps Task!" and .status == "running"'
+          grep -q '^http_requests_total' <<< "$(curl -fsS localhost:8080/metrics)"
+          user=$(docker inspect -f '{{.Config.User}}' smoke)
+          echo "Runs as UID:GID $user"; [[ "$user" == "65532:65532" ]]
+          # SIGTERM -> clean exit 0 within the grace period
+          docker stop -t 15 smoke
+          code=$(docker inspect -f '{{.State.ExitCode}}' smoke)
+          echo "Exit code after SIGTERM: $code"; [[ "$code" == 0 ]]
+          docker logs smoke | tail -3
+
+      - name: Image size and labels
+        run: |
+          size=$(docker image inspect "$IMAGE" -f '{{.Size}}')
+          {
+            echo "### Image"
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Size (uncompressed) | $((size / 1024 / 1024)) MB |"
+            echo "| Layers | $(docker image inspect "$IMAGE" -f '{{len .RootFS.Layers}}') |"
+            echo "| User | $(docker image inspect "$IMAGE" -f '{{.Config.User}}') |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          docker image ls "$IMAGE"
+          docker image inspect "$IMAGE" -f '{{json .Config.Labels}}' | jq .
+
+  # --------------------------------------------------------- health script
+  health-script:
+    name: system_health.sh - behaviour tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: bash scripts/tests/test_system_health.sh
+      - name: Sample output
+        run: |
+          bash scripts/system_health.sh --no-log || true
+          bash scripts/system_health.sh --json --no-log | jq . || true
