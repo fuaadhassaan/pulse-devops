@@ -1,0 +1,170 @@
+# Release pipeline for main:
+#   gates (ci.yml) -> multi-arch build + push to GHCR -> scan + sign + SBOM
+#   -> deploy to staging EC2 (SSM) -> smoke test -> auto-rollback on failure
+#   -> production (same steps, behind a required-reviewer approval)
+#
+# Runs only when something that ends up in the image changes; docs-only
+# commits do not rebuild or redeploy.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - app/**
+      - Dockerfile
+      - .dockerignore
+      - .github/workflows/release.yml
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy after building
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# Never run two releases at once; a newer push waits instead of cancelling a deploy midway.
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/pulse
+
+jobs:
+  gates:
+    name: Quality and security gates
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      security-events: write
+
+  # ------------------------------------------------------------ build + push
+  build:
+    name: Build and push (amd64 + arm64)
+    needs: gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write       # push to GHCR with the job's GITHUB_TOKEN (no PAT)
+      id-token: write       # keyless Cosign signing via GitHub OIDC
+      attestations: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      digest: ${{ steps.push.outputs.digest }}
+      sha_tag: ${{ steps.version.outputs.sha_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve version
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version app/package.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::app/package.json version '$version' is not X.Y.Z"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha_tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Semver tags are immutable
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE_NAME:$VERSION" >/dev/null 2>&1; then
+            echo "::error::$IMAGE_NAME:$VERSION already exists. Bump app/package.json; a released version is never overwritten."
+            exit 1
+          fi
+
+      - name: Tags and OCI labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          # sha-1a2b3c4  -> exact commit, what deploys use
+          # 1.4.2 / 1.4  -> semantic version for humans and pinning
+          # main         -> moving pointer to the newest main build (never deployed by name)
+          tags: |
+            type=sha,format=short,prefix=sha-
+            type=raw,value=${{ steps.version.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.version.outputs.version }}
+            type=raw,value=main
+          labels: |
+            org.opencontainers.image.title=pulse
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ steps.version.outputs.version }}
+            VCS_REF=${{ github.sha }}
+            BUILD_DATE=${{ github.event.head_commit.timestamp || github.run_started_at }}
+            SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
+          # Layer cache in the GitHub Actions cache, shared with the PR builds.
+          cache-from: |
+            type=gha,scope=release
+            type=gha,scope=ci
+          cache-to: type=gha,scope=release,mode=max
+          # Build provenance (SLSA) and an SPDX SBOM attached to the image as attestations.
+          provenance: mode=max
+          sbom: true
+
+      - name: Scan the pushed image (fail on CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}
+          scanners: vuln
+          severity: CRITICAL
+          exit-code: "1"
+          trivyignores: .trivyignore
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign the image (keyless, Sigstore)
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$IMAGE_NAME@$DIGEST"
+
+      - name: SBOM as a downloadable artifact
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}
+          format: spdx-json
+          artifact-name: sbom-${{ steps.version.outputs.version }}.spdx.json
+
+      - name: Summary
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          {
+            echo "### Published $IMAGE_NAME"
+            echo "- version: \`$VERSION\`"
+            echo "- digest: \`$DIGEST\`"
+            echo "- platforms: linux/amd64, linux/arm64"
+            echo "- tags:"; sed 's/^/  - `/; s/$/`/' <<< "$TAGS"
+            echo
+            echo "Verify the signature:"
+            echo '```'
+            echo "cosign verify $IMAGE_NAME@$DIGEST \\"
+            echo "  --certificate-identity-regexp '^https://github.com/${GITHUB_REPOSITORY}/' \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
