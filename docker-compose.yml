@@ -1,19 +1,37 @@
-# Local environment.
+# Local environment: the app plus the full observability stack.
 #
-#   cp .env.example .env
-#   docker compose up -d --build    # app on http://localhost:8080
+#   cp .env.example .env            # then set GRAFANA_ADMIN_PASSWORD
+#   docker compose up -d --build    # app on :8080, Grafana on :3000
+#   docker compose --profile demo up -d   # also start a traffic generator
+#
+# Network layout
+#   edge           normal bridge network; the only one with published ports
+#   observability  internal: true -> no route to the outside world, no host ports
+# Only `app` (8080) and `grafana` (3000) publish ports. Prometheus, Loki, Alloy,
+# Alertmanager, Node Exporter and cAdvisor are reachable only from inside
+# the observability network.
 
 name: pulse
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+
 services:
+  # ---------------------------------------------------------------- app
   app:
     build:
       context: .
       args:
         APP_VERSION: ${APP_VERSION:-1.0.0-local}
     image: pulse:local
-    security_opt:
-      - no-new-privileges:true
+    <<: *hardening
     ports:
       - "8080:8080"
     environment:
@@ -39,8 +57,201 @@ services:
         reservations:
           cpus: "0.10"
           memory: 64M
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    logging: *default-logging
+    networks: [edge, observability]
+
+  # -------------------------------------------------------- prometheus
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    <<: *hardening
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Explicit retention: 15 days or 2 GB, whichever is hit first.
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+      - --web.enable-lifecycle
+    volumes:
+      - ./observability/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    depends_on: [alertmanager]
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1G }
+    logging: *default-logging
+    networks: [observability]
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    <<: *hardening
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    secrets:
+      - source: discord_webhook_url
+        target: discord_webhook_url
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 128M }
+    logging: *default-logging
+    # edge gives it outbound internet access to reach the Discord webhook; no ports published.
+    networks: [observability, edge]
+
+  # --------------------------------------------------------- exporters
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    <<: *hardening
+    command:
+      - --path.rootfs=/host
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+)($|/)
+    # Host PID namespace so process/CPU stats describe the host, not this container.
+    pid: host
+    volumes:
+      # Read-only view of the host filesystem; rslave so new mounts show up.
+      - /:/host:ro,rslave
+    read_only: true
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 128M }
+    logging: *default-logging
+    networks: [observability]
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.55.1
+    <<: *hardening
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.service,com.docker.compose.project
+      # Drop high-cardinality metric families we do not chart.
+      - --disable_metrics=advtcp,cpu_topology,cpuset,hugetlb,memory_numa,percpu,process,referenced_memory,resctrl,sched,tcp,udp
+    # Not privileged: read-only mounts of exactly what cAdvisor reads, plus /dev/kmsg for OOM events.
+    devices:
+      - /dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro          # docker.sock -> container names and labels
+      - /sys:/sys:ro                  # cgroup stats (CPU, memory, limits)
+      - /var/lib/docker/:/var/lib/docker:ro   # container filesystem usage
+      - /dev/disk/:/dev/disk:ro       # disk device names
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+    logging: *default-logging
+    networks: [observability]
+
+  # -------------------------------------------------------------- logs
+  loki:
+    image: grafana/loki:3.7.11
+    <<: *hardening
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./observability/loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+    logging: *default-logging
+    networks: [observability]
+
+  alloy:
+    image: grafana/alloy:v1.22.1
+    <<: *hardening
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./observability/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      # Read-only Docker API access for service discovery and log tailing.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy-data:/var/lib/alloy/data
+    depends_on: [loki]
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+    logging: *default-logging
+    networks: [observability]
+
+  # ----------------------------------------------------------- grafana
+  grafana:
+    image: grafana/grafana:13.3.3
+    <<: *hardening
+    ports:
+      - "3000:3000"
+    environment:
+      # Required: compose refuses to start without them (no default password).
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?set GRAFANA_ADMIN_USER in .env}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/application.json
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on: [prometheus, loki]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    deploy:
+      resources:
+        # Grafana 13 settles around 250 MiB; 512M leaves headroom below the 90% alert.
+        limits: { cpus: "0.5", memory: 512M }
+    logging: *default-logging
+    networks: [edge, observability]
+
+  # ------------------------------------------------- demo traffic (opt-in)
+  loadgen:
+    image: curlimages/curl:8.24.0
+    profiles: [demo]
+    <<: *hardening
+    entrypoint: ["/bin/sh", "/loadgen.sh"]
+    environment:
+      TARGET: http://app:8080
+      RPS: ${LOADGEN_RPS:-5}
+    volumes:
+      - ./observability/loadgen/loadgen.sh:/loadgen.sh:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 64M }
+    logging: *default-logging
+    networks: [observability]
+
+networks:
+  edge: {}
+  observability:
+    internal: true
+
+volumes:
+  prometheus-data: {}
+  alertmanager-data: {}
+  loki-data: {}
+  alloy-data: {}
+  grafana-data: {}
+
+secrets:
+  # Read from the environment (.env), never committed. Empty = alerts are not delivered.
+  discord_webhook_url:
+    environment: DISCORD_WEBHOOK_URL

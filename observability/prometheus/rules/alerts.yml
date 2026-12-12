@@ -1,0 +1,101 @@
+# Alerting rules. The reasoning for every threshold and `for` duration is in
+# README.md -> "Alerting rules and thresholds". Unit tests: ../tests/alerts.test.yml
+groups:
+  - name: pulse-app
+    rules:
+      - alert: PulseInstanceDown
+        # Scrape failing = the process is down or unreachable.
+        expr: up{job="pulse"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "pulse instance {{ $labels.instance }} is down"
+          description: "Prometheus has not been able to scrape {{ $labels.instance }} for more than 1 minute."
+          runbook: "https://github.com/fuaadhassaan/pulse-devops#runbook-error-spike"
+
+      - alert: PulseHighErrorRate
+        # Share of requests answered with 5xx, over 5 minutes. The traffic floor
+        # (>= 0.2 req/s) stops one failed request at 3am from paging anyone.
+        expr: |
+          (
+            sum(rate(http_request_errors_total{job="pulse"}[5m]))
+            /
+            sum(rate(http_requests_total{job="pulse", route!="/metrics"}[5m]))
+          ) > 0.05
+          and
+          sum(rate(http_requests_total{job="pulse", route!="/metrics"}[5m])) >= 0.2
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "pulse 5xx error rate is {{ $value | humanizePercentage }}"
+          description: "More than 5% of requests have failed for 5 minutes."
+          runbook: "https://github.com/fuaadhassaan/pulse-devops#runbook-error-spike"
+
+      - alert: PulseHighLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_request_duration_seconds_bucket{job="pulse", route="/"}[5m]))
+          ) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "pulse p95 latency is {{ $value | humanizeDuration }}"
+          description: "95th percentile latency of GET / has been above 500ms for 10 minutes."
+
+  - name: host
+    rules:
+      - alert: HostDiskUsageHigh
+        expr: |
+          (
+            1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs"}
+                / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs"}
+          ) > 0.80
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disk {{ $labels.mountpoint }} on {{ $labels.instance }} is {{ $value | humanizePercentage }} full"
+          description: "Filesystem usage above 80% for 15 minutes. Free space or grow the volume before it reaches 90%."
+
+      - alert: HostDiskUsageCritical
+        expr: |
+          (
+            1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs"}
+                / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs"}
+          ) > 0.90
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Disk {{ $labels.mountpoint }} on {{ $labels.instance }} is {{ $value | humanizePercentage }} full"
+          description: "Filesystem usage above 90%. Writes (logs, Docker layers, TSDB) will start failing soon."
+
+      - alert: HostHighCpuUsage
+        expr: |
+          1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) > 0.90
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CPU on {{ $labels.instance }} is {{ $value | humanizePercentage }} busy"
+          description: "Average CPU usage above 90% for 15 minutes."
+
+  - name: containers
+    rules:
+      - alert: ContainerMemoryNearLimit
+        # Working set is what the kernel OOM killer looks at. Containers without
+        # a limit report 0 and are excluded by the `> 0` filter.
+        expr: |
+          (
+            container_memory_working_set_bytes{name!=""}
+            / on (name) (container_spec_memory_limit_bytes{name!=""} > 0)
+          ) > 0.90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.name }} is at {{ $value | humanizePercentage }} of its memory limit"
+          description: "Working set above 90% of the configured limit for 5 minutes; the next spike may be OOM-killed."

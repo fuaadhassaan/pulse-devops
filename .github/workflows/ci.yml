@@ -268,6 +268,42 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "1"
 
+  # ----------------------------------------------------------- observability
+  observability:
+    name: Observability - validate configs and alert rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prometheus config and rules (promtool)
+        run: |
+          docker run --rm -v "$PWD/observability/prometheus:/etc/prometheus:ro" --entrypoint promtool \
+            prom/prometheus:v3.17.0 check config /etc/prometheus/prometheus.yml
+      - name: Alert rule unit tests (promtool test rules)
+        run: |
+          docker run --rm -v "$PWD/observability/prometheus:/etc/prometheus:ro" -w /etc/prometheus/tests --entrypoint promtool \
+            prom/prometheus:v3.17.0 test rules alerts.test.yml
+      - name: Alertmanager config (amtool)
+        run: |
+          docker run --rm -v "$PWD/observability/alertmanager:/cfg:ro" --entrypoint amtool \
+            prom/alertmanager:v0.35.1 check-config /cfg/alertmanager.yml
+      - name: Loki config
+        run: |
+          docker run --rm -v "$PWD/observability/loki:/cfg:ro" grafana/loki:3.7.11 \
+            -config.file=/cfg/loki.yml -verify-config
+      - name: Alloy config syntax
+        run: |
+          docker run --rm -v "$PWD/observability/alloy:/cfg:ro" grafana/alloy:v1.22.1 fmt /cfg/config.alloy > /dev/null
+      - name: Grafana dashboards are valid JSON with unique UIDs
+        run: |
+          for f in observability/grafana/dashboards/*.json; do jq -e '.uid and .title and (.panels | length > 0)' "$f" > /dev/null; done
+          dupes=$(jq -r .uid observability/grafana/dashboards/*.json | sort | uniq -d)
+          [[ -z "$dupes" ]] || { echo "duplicate dashboard uid: $dupes"; exit 1; }
+      - name: docker compose file
+        run: |
+          cp .env.example .env && sed -i 's/^GRAFANA_ADMIN_PASSWORD=$/GRAFANA_ADMIN_PASSWORD=ci-only/' .env
+          docker compose --profile demo config --quiet
+
   # --------------------------------------------------------- health script
   health-script:
     name: system_health.sh - behaviour tests

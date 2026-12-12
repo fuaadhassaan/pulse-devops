@@ -1,0 +1,98 @@
+# promtool unit tests for the alert rules:
+#   promtool test rules observability/prometheus/tests/alerts.test.yml
+rule_files:
+  - ../rules/alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: instance down fires after 1m, not before
+    interval: 15s
+    input_series:
+      - series: 'up{job="pulse", instance="app:8080"}'
+        values: "1 1 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: PulseInstanceDown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: PulseInstanceDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: pulse, instance: "app:8080" }
+            exp_annotations:
+              summary: "pulse instance app:8080 is down"
+              description: "Prometheus has not been able to scrape app:8080 for more than 1 minute."
+              runbook: "https://github.com/fuaadhassaan/pulse-devops#runbook-error-spike"
+
+  - name: high error rate fires at 10% errors with real traffic
+    interval: 1m
+    input_series:
+      # 10 req/s total, 1 req/s failing -> 10% errors
+      - series: 'http_requests_total{job="pulse", route="/", method="GET", status="200"}'
+        values: "0+540x20"
+      - series: 'http_requests_total{job="pulse", route="/", method="GET", status="500"}'
+        values: "0+60x20"
+      - series: 'http_request_errors_total{job="pulse", route="/", method="GET", status="500"}'
+        values: "0+60x20"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: PulseHighErrorRate
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "pulse 5xx error rate is 10%"
+              description: "More than 5% of requests have failed for 5 minutes."
+              runbook: "https://github.com/fuaadhassaan/pulse-devops#runbook-error-spike"
+
+  - name: high error rate stays quiet on near-zero traffic
+    interval: 1m
+    input_series:
+      # One request a minute, half of them failing: 50% errors but only 0.017 req/s.
+      - series: 'http_requests_total{job="pulse", route="/", method="GET", status="500"}'
+        values: "0+1x20"
+      - series: 'http_request_errors_total{job="pulse", route="/", method="GET", status="500"}'
+        values: "0+1x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: PulseHighErrorRate
+        exp_alerts: []
+
+  - name: disk above 80% warns, above 90% is critical
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{instance="node", mountpoint="/", fstype="ext4", device="/dev/sda1"}'
+        values: "100x30"
+      - series: 'node_filesystem_avail_bytes{instance="node", mountpoint="/", fstype="ext4", device="/dev/sda1"}'
+        values: "15x30"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: HostDiskUsageHigh
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: node, mountpoint: "/", fstype: ext4, device: /dev/sda1 }
+            exp_annotations:
+              summary: "Disk / on node is 85% full"
+              description: "Filesystem usage above 80% for 15 minutes. Free space or grow the volume before it reaches 90%."
+      - eval_time: 20m
+        alertname: HostDiskUsageCritical
+        exp_alerts: []
+
+  - name: container memory close to limit
+    interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{name="pulse-app-1"}'
+        values: "240x10"
+      - series: 'container_spec_memory_limit_bytes{name="pulse-app-1"}'
+        values: "256x10"
+      # No limit configured -> must never alert.
+      - series: 'container_memory_working_set_bytes{name="unlimited"}'
+        values: "999x10"
+      - series: 'container_spec_memory_limit_bytes{name="unlimited"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ContainerMemoryNearLimit
+        exp_alerts:
+          - exp_labels: { severity: warning, name: pulse-app-1 }
+            exp_annotations:
+              summary: "Container pulse-app-1 is at 93.75% of its memory limit"
+              description: "Working set above 90% of the configured limit for 5 minutes; the next spike may be OOM-killed."
