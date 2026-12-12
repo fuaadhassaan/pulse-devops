@@ -1,0 +1,46 @@
+# Local environment.
+#
+#   cp .env.example .env
+#   docker compose up -d --build    # app on http://localhost:8080
+
+name: pulse
+
+services:
+  app:
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_VERSION:-1.0.0-local}
+    image: pulse:local
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      APP_ENV: ${APP_ENV:-local}
+      CHAOS_TOKEN: ${CHAOS_TOKEN:-}
+    read_only: true
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "/nodejs/bin/node", "src/healthcheck.js"]
+      interval: 15s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+    restart: unless-stopped
+    stop_grace_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+        reservations:
+          cpus: "0.10"
+          memory: 64M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
