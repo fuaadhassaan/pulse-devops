@@ -52,8 +52,6 @@ resource "aws_iam_role" "deploy" {
   max_session_duration = 3600
 }
 
-data "aws_caller_identity" "current" {}
-
 data "aws_iam_policy_document" "deploy" {
   # Run the deploy script, only on this environment's instance, only via the stock shell document.
   statement {

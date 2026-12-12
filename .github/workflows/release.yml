@@ -94,6 +94,8 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE_NAME }}
+          # No implicit `latest`: every tag below says exactly what it points at.
+          flavor: latest=false
           # sha-1a2b3c4  -> exact commit, what deploys use
           # 1.4.2 / 1.4  -> semantic version for humans and pinning
           # main         -> moving pointer to the newest main build (never deployed by name)
