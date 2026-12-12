@@ -1,0 +1,9 @@
+apiVersion: v2
+name: pulse
+description: The pulse service - same hardened resources as k8s/, parameterised per environment.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+home: https://github.com/fuaadhassaan/pulse-devops
+maintainers:
+  - name: Fuad Hasan
