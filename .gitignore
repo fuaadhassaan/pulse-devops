@@ -1,0 +1,31 @@
+# dependencies / build output
+node_modules/
+app/coverage/
+app/lcov.info
+
+# local secrets and env files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+k8s/overlays/*/secret.env
+
+# terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+.terraform.tfstate.lock.info
+override.tf
+override.tf.json
+
+# health script output
+health_log.txt*
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
