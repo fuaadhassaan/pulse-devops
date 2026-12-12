@@ -1,0 +1,21 @@
+# Routed by the cluster's ingress controller (Traefik ships with k3d/k3s).
+# No ingress controller? Use: kubectl -n pulse port-forward svc/pulse 8080:80
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: pulse
+  labels:
+    app.kubernetes.io/name: pulse
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: pulse.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: pulse
+                port:
+                  name: http
