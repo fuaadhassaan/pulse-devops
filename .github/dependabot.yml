@@ -7,6 +7,9 @@ updates:
     directory: /app
     schedule: { interval: weekly }
     groups:
+      # eslint and @eslint/js must move together, majors included.
+      eslint:
+        patterns: ["eslint", "@eslint/*"]
       npm-minor-patch:
         update-types: [minor, patch]
 
