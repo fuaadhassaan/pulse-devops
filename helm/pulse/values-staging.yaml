@@ -1,0 +1,18 @@
+replicaCount: 2
+
+config:
+  LOG_LEVEL: debug
+  APP_ENV: staging
+
+autoscaling:
+  minReplicas: 2
+  maxReplicas: 3
+
+ingress:
+  className: alb
+  host: pulse.staging.example.com
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+
+existingSecret: pulse-secrets   # synced by External Secrets from AWS Secrets Manager

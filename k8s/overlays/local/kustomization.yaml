@@ -1,0 +1,31 @@
+# Local k3d cluster. Apply with: kubectl apply -k k8s/overlays/local
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: pulse
+
+resources:
+  - ../../base
+
+# Image built locally and imported into k3d (`k3d image import`).
+images:
+  - name: ghcr.io/fuaadhassaan/pulse
+    newName: pulse
+    newTag: 1.0.0
+
+configMapGenerator:
+  - name: pulse-config
+    behavior: merge
+    literals:
+      - APP_ENV=local-k8s
+      - LOG_LEVEL=debug
+
+# The Secret is generated from secret.env, which is git-ignored and never
+# committed. Create it first:  cp secret.env.example secret.env  (and edit)
+# Kustomize appends a content hash to the name, so changing a secret value
+# rolls the Deployment automatically.
+secretGenerator:
+  - name: pulse-secrets
+    envs:
+      - secret.env
+    type: Opaque

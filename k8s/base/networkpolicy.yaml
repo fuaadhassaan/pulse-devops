@@ -1,0 +1,26 @@
+# Default-deny for the pulse pods, then allow only what the app needs:
+#   ingress: port 8080 (from the ingress controller and Prometheus)
+#   egress:  DNS only - the service calls nothing else
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pulse
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: pulse
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - port: 8080
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

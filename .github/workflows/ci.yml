@@ -238,6 +238,36 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "1"
 
+  # -------------------------------------------------------------- kubernetes
+  kubernetes:
+    name: Kubernetes - render and validate manifests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install kubeconform
+        run: curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+      - name: Kustomize overlay (secret.env generated with a dummy value)
+        run: |
+          cp k8s/overlays/local/secret.env.example k8s/overlays/local/secret.env
+          kubectl kustomize k8s/overlays/local > rendered-kustomize.yaml
+          ./kubeconform -strict -summary rendered-kustomize.yaml
+      - name: Helm chart (staging and production values)
+        run: |
+          helm lint helm/pulse -f helm/pulse/values-staging.yaml --strict
+          helm lint helm/pulse -f helm/pulse/values-production.yaml --strict
+          for env in staging production; do
+            helm template pulse helm/pulse -f "helm/pulse/values-$env.yaml" > "rendered-helm-$env.yaml"
+            ./kubeconform -strict -summary "rendered-helm-$env.yaml"
+          done
+      - name: Trivy misconfiguration scan of rendered manifests
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: rendered-kustomize.yaml
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
   # --------------------------------------------------------- health script
   health-script:
     name: system_health.sh - behaviour tests

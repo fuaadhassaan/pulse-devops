@@ -1,0 +1,55 @@
+# Defaults. values-staging.yaml / values-production.yaml override per environment.
+replicaCount: 2
+
+image:
+  repository: ghcr.io/fuaadhassaan/pulse
+  # Deploy immutable tags (sha-xxxxxxx or a semver); never "latest".
+  tag: ""            # empty = .Chart.AppVersion
+  # Optional digest pin; takes precedence over the tag when set.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+config:
+  LOG_LEVEL: info
+  APP_ENV: kubernetes
+  SHUTDOWN_TIMEOUT_MS: "20000"
+
+# Name of an existing Secret with CHAOS_TOKEN (created by External Secrets,
+# Sealed Secrets or `kubectl create secret`). The chart never templates secret values.
+existingSecret: ""
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  minAvailable: 1
+
+ingress:
+  enabled: true
+  className: traefik
+  host: pulse.localhost
+  annotations: {}
+  tls: []
+
+serviceAccount:
+  # e.g. eks.amazonaws.com/role-arn for IRSA
+  annotations: {}
+
+networkPolicy:
+  enabled: true
+
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "8080"
+  prometheus.io/path: /metrics

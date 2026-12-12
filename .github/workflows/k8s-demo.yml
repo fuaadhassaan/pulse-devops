@@ -1,0 +1,46 @@
+# Proves the Kubernetes setup end to end on a real (k3d) cluster:
+# zero-downtime rolling update to a new version, then `kubectl rollout undo`,
+# with a client sending requests the whole time and counting failures.
+# The full transcript is attached to the run and copied into docs/evidence/.
+name: Kubernetes rollout demo
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - k8s/**
+      - Dockerfile
+      - app/src/**
+      - .github/workflows/k8s-demo.yml
+
+permissions:
+  contents: read
+
+jobs:
+  rollout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install k3d
+        env:
+          TAG: v5.9.0
+        run: curl -fsSL https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+      - name: Run the demo
+        run: |
+          set -o pipefail
+          CLEANUP=1 bash k8s/demo/rollout-demo.sh 2>&1 | tee rollout-demo.txt
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Rolling update and rollback"
+            echo '```'
+            grep -E '^(====|requests during rollout|ingress serves version|Done\.)' rollout-demo.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: rollout-demo-transcript
+          path: rollout-demo.txt

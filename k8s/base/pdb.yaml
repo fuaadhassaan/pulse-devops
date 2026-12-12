@@ -1,0 +1,10 @@
+# Voluntary disruptions (node drain, cluster upgrade) must leave one pod serving.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: pulse
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pulse
