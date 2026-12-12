@@ -1,0 +1,5 @@
+# Accepted vulnerabilities. Every entry needs: CVE id, reason, owner and an
+# expiry date (Trivy stops honouring it after `exp:`), so nothing is ignored forever.
+#
+# Example:
+# CVE-2099-12345 exp:2027-01-31  # not reachable: affects TLS client code we never call. Owner: @fuaadhassaan

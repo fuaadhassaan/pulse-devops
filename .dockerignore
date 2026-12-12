@@ -1,0 +1,8 @@
+# Allow-list: the build context contains only what the Dockerfile copies.
+# Everything else (git history, .env files, terraform state, node_modules,
+# tests, docs) never reaches the daemon, so it cannot leak into a layer
+# or bust the cache.
+*
+!app/package.json
+!app/package-lock.json
+!app/src/
