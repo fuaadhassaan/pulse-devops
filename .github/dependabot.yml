@@ -1,0 +1,30 @@
+# Keeps every pinned version moving: npm packages, base images (by digest),
+# GitHub Actions (by SHA) and the Terraform provider. Weekly, grouped, so
+# updates arrive as a few reviewable PRs that go through the full CI gate.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /app
+    schedule: { interval: weekly }
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: { interval: weekly }
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: terraform
+    directories: [/infra/terraform, /infra/terraform/bootstrap]
+    schedule: { interval: weekly }
