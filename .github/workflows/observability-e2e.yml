@@ -1,0 +1,127 @@
+# Brings up the full local stack exactly as a reviewer would (docker compose),
+# then proves it works rather than assuming it:
+#   - every Prometheus target is UP (app, node-exporter, cAdvisor, stack itself)
+#   - Loki receives the app's logs with a parsed `level` label
+#   - Grafana has the 3 provisioned dashboards and both data sources
+#   - injecting errors with POST /chaos makes PulseHighErrorRate fire
+#   - screenshots of each dashboard during the incident (used in the README)
+name: Observability end-to-end
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - observability/**
+      - docker-compose.yml
+      - .github/workflows/observability-e2e.yml
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GRAFANA_ADMIN_USER: admin
+      GRAFANA_ADMIN_PASSWORD: ${{ github.run_id }}-e2e
+      CHAOS_TOKEN: ${{ github.run_id }}-chaos
+      LOADGEN_RPS: "8"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Start the stack
+        run: |
+          # gq <datasource-uid> <path>: query a backend through Grafana's data source proxy.
+          # Prometheus, Loki and Alertmanager have no host ports, so this is the way in
+          # (and it proves Grafana can reach each of them).
+          cat > "$RUNNER_TEMP/gq.sh" <<'SH'
+          gq() { curl -fsS -u "$GRAFANA_ADMIN_USER:$GRAFANA_ADMIN_PASSWORD" "http://localhost:3000/api/datasources/proxy/uid/$1$2"; }
+          SH
+          echo "BASH_ENV=$RUNNER_TEMP/gq.sh" >> "$GITHUB_ENV"
+          cp .env.example .env
+          docker compose --profile demo up -d --build --wait --wait-timeout 180
+          docker compose ps
+
+      - name: Only the app and Grafana are published on the host
+        run: |
+          published=$(docker compose ps --format '{{.Service}} {{.Publishers}}' | grep -E '0\.0\.0\.0|::' | awk '{print $1}' | sort | tr '\n' ' ')
+          echo "services with host ports: $published"
+          [[ "$published" == "app grafana " ]]
+
+      - name: Prometheus - all targets up
+        run: |
+          for _ in $(seq 1 30); do
+            out=$(gq prometheus '/api/v1/targets?state=active')
+            down=$(jq -r '[.data.activeTargets[] | select(.health != "up") | .labels.job] | join(",")' <<< "$out")
+            [[ -z "$down" ]] && break
+            sleep 5
+          done
+          jq -r '.data.activeTargets[] | "\(.labels.job)\t\(.health)\t\(.scrapeUrl)"' <<< "$out"
+          [[ -z "$down" ]] || { echo "targets not up: $down"; exit 1; }
+
+      - name: cAdvisor reports memory limits for the compose containers
+        run: |
+          q='container_spec_memory_limit_bytes{service="app"}'
+          gq prometheus "/api/v1/query?query=$(jq -rn --arg q "$q" '$q|@uri')" | jq -e '.data.result | length > 0'
+
+      - name: Grafana - data sources and dashboards provisioned
+        run: |
+          auth="$GRAFANA_ADMIN_USER:$GRAFANA_ADMIN_PASSWORD"
+          curl -fsS -u "$auth" localhost:3000/api/datasources | jq -r '.[].name'
+          curl -fsS -u "$auth" 'localhost:3000/api/search?tag=pulse' | jq -r '.[].title' | tee titles.txt
+          [[ $(wc -l < titles.txt) -eq 3 ]]
+          # Anonymous access must be refused.
+          [[ $(curl -s -o /dev/null -w '%{http_code}' localhost:3000/api/search) == 401 ]]
+
+      - name: Loki - app logs arrive with a parsed level label
+        run: |
+          for _ in $(seq 1 30); do
+            labels=$(gq loki '/loki/api/v1/label/level/values' || true)
+            jq -e '.data | index("info")' <<< "$labels" >/dev/null 2>&1 && break
+            sleep 5
+          done
+          echo "level values: $labels"
+          jq -e '.data | index("info")' <<< "$labels"
+          gq loki '/loki/api/v1/labels' | jq -c .data
+
+      - name: Inject an error spike (40% of GET / fail)
+        run: |
+          curl -fsS -X POST localhost:8080/chaos -H "Authorization: Bearer $CHAOS_TOKEN" \
+            -H 'content-type: application/json' -d '{"errorRate":0.4,"latencyMs":120}'
+          date -u +%FT%TZ > chaos-start.txt
+
+      - name: PulseHighErrorRate fires (5m `for` + evaluation)
+        timeout-minutes: 9
+        run: |
+          while true; do
+            state=$(gq prometheus /api/v1/alerts \
+              | jq -r '[.data.alerts[] | select(.labels.alertname == "PulseHighErrorRate") | .state] | first // "inactive"')
+            echo "$(date -u +%T) PulseHighErrorRate: $state"
+            [[ "$state" == firing ]] && break
+            sleep 20
+          done
+          gq alertmanager /api/v2/alerts | jq -r '.[] | "\(.labels.alertname) \(.status.state) \(.labels.severity)"'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Screenshot the dashboards during the incident
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.66.0
+          npx playwright install --with-deps chromium
+          node observability/screenshots/capture.mjs docs/screenshots
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: dashboard-screenshots
+          path: docs/screenshots/*.png
+
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose logs --tail 80
+
+      - name: Tear down
+        if: always()
+        run: docker compose --profile demo down -v
