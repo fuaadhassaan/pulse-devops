@@ -72,16 +72,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          # The image contains app/src, the Dockerfile's choices and the
-          # *production* dependency tree. Dev-only changes (ESLint, test tools)
-          # do not change the image, so they do not need a new version.
-          prod_tree() { jq -S '[.packages | to_entries[] | select(.value.dev != true) | {(.key): .value.version}] | add'; }
-          changed=false
-          git diff --quiet "$BASE_SHA" HEAD -- app/src Dockerfile .dockerignore || changed=true
-          old_tree=$(git show "$BASE_SHA:app/package-lock.json" 2>/dev/null | prod_tree || echo null)
-          new_tree=$(prod_tree < app/package-lock.json)
-          [[ "$old_tree" == "$new_tree" ]] || changed=true
-          if [[ "$changed" == true ]]; then
+          # Dev-only changes (ESLint, test tools) do not change the image, so
+          # they need no new version. See scripts/ci/image-inputs-changed.sh.
+          if bash scripts/ci/image-inputs-changed.sh "$BASE_SHA" HEAD; then
             new=$(jq -r .version app/package.json)
             old=$(git show "$BASE_SHA:app/package.json" 2>/dev/null | jq -r .version || echo "0.0.0")
             highest=$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -1)

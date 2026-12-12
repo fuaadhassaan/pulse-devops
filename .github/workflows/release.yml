@@ -35,8 +35,34 @@ env:
   IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/pulse
 
 jobs:
+  # A push can touch app/** without changing the image (e.g. a dev-only
+  # dependency bump in package-lock.json). Those pushes skip the release.
+  changes:
+    name: Does the image change?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      image: ${{ steps.check.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: check
+        env:
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" != push ]] || bash scripts/ci/image-inputs-changed.sh "$BEFORE" HEAD; then
+            echo "image=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "image=false" >> "$GITHUB_OUTPUT"
+            echo "### No release: the image would be identical (dev-only or non-app change)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   gates:
     name: Quality and security gates
+    needs: changes
+    if: needs.changes.outputs.image == 'true'
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
