@@ -1,0 +1,34 @@
+# Install:
+#   sudo install -m 0755 scripts/system_health.sh /usr/local/bin/system_health.sh
+#   sudo cp scripts/systemd/system-health.{service,timer} /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now system-health.timer
+# Inspect:
+#   systemctl list-timers system-health.timer
+#   journalctl -u system-health.service -n 20
+[Unit]
+Description=System health snapshot (CPU, memory, disk, load, top processes)
+Documentation=https://github.com/fuaadhassaan/pulse-devops#step-6-system-health-script
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Exit 1 (WARNING) and 2 (CRITICAL) are expected results, not unit failures.
+SuccessExitStatus=1 2
+ExecStart=/usr/local/bin/system_health.sh --quiet --log-file /var/log/system-health/health_log.txt
+# Optional: HEALTH_WEBHOOK_URL=https://discord.com/api/webhooks/... (mode 0600, root-owned)
+EnvironmentFile=-/etc/default/system-health
+
+# Least privilege: an unprivileged dynamic user that can only write its log dir.
+DynamicUser=yes
+LogsDirectory=system-health
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+Nice=10
+TimeoutStartSec=60

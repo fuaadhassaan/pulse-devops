@@ -1,0 +1,7 @@
+# Alternative to the systemd timer. Install with:
+#   sudo install -m 0755 scripts/system_health.sh /usr/local/bin/system_health.sh
+#   sudo install -m 0644 scripts/system-health.cron /etc/cron.d/system-health
+# Format (/etc/cron.d): minute hour day month weekday user command
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+*/5 * * * * root /usr/local/bin/system_health.sh --quiet --log-file /var/log/system-health/health_log.txt >/dev/null 2>&1
