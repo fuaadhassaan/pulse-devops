@@ -1,0 +1,42 @@
+#!/bin/bash
+# cloud-init bootstrap for the pulse ${environment} host (Amazon Linux 2023).
+# Rendered by Terraform templatefile(): every $${...} in this file is a Terraform value.
+set -euxo pipefail
+exec > >(tee -a /var/log/pulse-bootstrap.log) 2>&1
+
+# --- Docker
+dnf -y update --security
+dnf -y install docker
+systemctl enable --now docker
+
+# --- configuration (no secrets: the app needs none in this environment)
+install -d -m 0755 /etc/pulse /opt/pulse /opt/pulse/state
+cat > /etc/pulse/app.env <<'ENV'
+PORT=8080
+APP_ENV=${environment}
+LOG_LEVEL=${app_log_level}
+ENV
+cat > /etc/pulse/deploy.env <<'ENV'
+AWS_REGION=${aws_region}
+LOG_GROUP=${log_group}
+ENV
+chmod 0644 /etc/pulse/app.env /etc/pulse/deploy.env
+
+# --- deploy script (gzip+base64 keeps user data well under the 16 KB limit)
+echo '${deploy_script_gz}' | base64 -d | gunzip > /opt/pulse/deploy.sh
+chmod 0755 /opt/pulse/deploy.sh
+
+# --- host health check every 5 minutes (scripts/system_health.sh)
+echo '${health_script_gz}' | base64 -d | gunzip > /usr/local/bin/system_health.sh
+chmod 0755 /usr/local/bin/system_health.sh
+cat > /etc/systemd/system/system-health.service <<'UNIT'
+${health_service}
+UNIT
+cat > /etc/systemd/system/system-health.timer <<'UNIT'
+${health_timer}
+UNIT
+systemctl daemon-reload
+systemctl enable --now system-health.timer
+
+# --- first deploy
+/opt/pulse/deploy.sh '${image}'
