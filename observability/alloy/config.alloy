@@ -1,0 +1,106 @@
+// Grafana Alloy: discover every container through the Docker API, tail its
+// logs, parse the app's JSON logs and ship everything to Loki.
+//
+// Label policy (Loki indexes labels, so every label value creates a stream):
+//   labels               container, service, compose_project, level, stream
+//                        -> all small, bounded sets
+//   structured metadata  path, method, status
+//                        -> filterable in Grafana without creating streams
+//   log line only        duration_ms, user_agent, msg, err...
+//                        -> unbounded values stay in the line, query with `| json`
+
+discovery.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "10s"
+}
+
+discovery.relabel "containers" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    target_label  = "compose_project"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_log_stream"]
+    target_label  = "stream"
+  }
+}
+
+loki.source.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  targets          = discovery.docker.containers.targets
+  relabel_rules    = discovery.relabel.containers.rules
+  refresh_interval = "10s"
+  forward_to       = [loki.process.pipeline.receiver]
+}
+
+loki.process "pipeline" {
+  // Our app writes one JSON object per line with a fixed schema.
+  stage.match {
+    selector = "{service=\"app\"}"
+
+    stage.json {
+      expressions = {
+        level  = "level",
+        path   = "path",
+        method = "method",
+        status = "status",
+        ts     = "ts",
+      }
+    }
+
+    // `level` has 4 possible values -> safe as an index label.
+    stage.labels {
+      values = { level = "" }
+    }
+
+    // `path` is already bounded by the app (route template or "unmatched"),
+    // but it is still kept out of the index: filters work, streams do not multiply.
+    stage.structured_metadata {
+      values = {
+        path   = "",
+        method = "",
+        status = "",
+      }
+    }
+
+    // Use the app's own timestamp, not the time Alloy read the line.
+    stage.timestamp {
+      source = "ts"
+      format = "RFC3339Nano"
+    }
+  }
+
+  // Third-party components: normalise their level where it is easy to find.
+  stage.match {
+    selector = "{service=~\"prometheus|alertmanager|loki|grafana|alloy\"}"
+
+    stage.regex {
+      expression = "level=(?P<level>[a-zA-Z]+)"
+    }
+    stage.labels {
+      values = { level = "" }
+    }
+  }
+
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+  external_labels = {
+    environment = "local",
+  }
+}
