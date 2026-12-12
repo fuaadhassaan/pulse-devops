@@ -88,6 +88,11 @@ loki.process "pipeline" {
     stage.regex {
       expression = "level=(?P<level>[a-zA-Z]+)"
     }
+    // Some components log INFO, others info: one spelling keeps the label set at 4 values.
+    stage.template {
+      source   = "level"
+      template = "{{ ToLower .Value }}"
+    }
     stage.labels {
       values = { level = "" }
     }
