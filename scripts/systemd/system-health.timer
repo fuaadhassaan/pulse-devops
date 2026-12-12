@@ -1,0 +1,14 @@
+[Unit]
+Description=Run system-health.service every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+# Small random delay so a fleet of servers does not sample in lockstep.
+RandomizedDelaySec=15s
+AccuracySec=10s
+Persistent=true
+Unit=system-health.service
+
+[Install]
+WantedBy=timers.target
