@@ -72,7 +72,16 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          if ! git diff --quiet "$BASE_SHA" HEAD -- app/src app/package.json app/package-lock.json Dockerfile .dockerignore; then
+          # The image contains app/src, the Dockerfile's choices and the
+          # *production* dependency tree. Dev-only changes (ESLint, test tools)
+          # do not change the image, so they do not need a new version.
+          prod_tree() { jq -S '[.packages | to_entries[] | select(.value.dev != true) | {(.key): .value.version}] | add'; }
+          changed=false
+          git diff --quiet "$BASE_SHA" HEAD -- app/src Dockerfile .dockerignore || changed=true
+          old_tree=$(git show "$BASE_SHA:app/package-lock.json" 2>/dev/null | prod_tree || echo null)
+          new_tree=$(prod_tree < app/package-lock.json)
+          [[ "$old_tree" == "$new_tree" ]] || changed=true
+          if [[ "$changed" == true ]]; then
             new=$(jq -r .version app/package.json)
             old=$(git show "$BASE_SHA:app/package.json" 2>/dev/null | jq -r .version || echo "0.0.0")
             highest=$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -1)
@@ -82,7 +91,7 @@ jobs:
             fi
             echo "Version bump OK: $old -> $new"
           else
-            echo "Image contents unchanged; no version bump needed."
+            echo "Image contents unchanged (dev-only or non-app changes); no version bump needed."
           fi
 
   # ------------------------------------------------- static analysis/linting
