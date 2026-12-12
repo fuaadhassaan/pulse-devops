@@ -168,7 +168,7 @@ jobs:
           echo "Docker HEALTHCHECK status: $status"
           [[ "$status" == healthy ]]
           curl -fsS localhost:8080/ | tee /dev/stderr | jq -e '.message == "Hello from DevOps Task!" and .status == "running"'
-          curl -fsS localhost:8080/metrics | grep -q '^http_requests_total'
+          grep -q '^http_requests_total' <<< "$(curl -fsS localhost:8080/metrics)"
           user=$(docker inspect -f '{{.Config.User}}' smoke)
           echo "Runs as UID:GID $user"; [[ "$user" == "65532:65532" ]]
           # SIGTERM -> clean exit 0 within the grace period
