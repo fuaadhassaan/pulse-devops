@@ -3,8 +3,9 @@
 #   -> deploy to staging EC2 (SSM) -> smoke test -> auto-rollback on failure
 #   -> production (same steps, behind a required-reviewer approval)
 #
-# Runs only when something that ends up in the image changes; docs-only
-# commits do not rebuild or redeploy.
+# Runs only when something that ends up in the image changes (docs, infra and
+# workflow edits do not rebuild or redeploy). To redeploy an existing version,
+# run deploy.yml by hand.
 name: Release
 
 on:
@@ -14,7 +15,6 @@ on:
       - app/**
       - Dockerfile
       - .dockerignore
-      - .github/workflows/release.yml
   workflow_dispatch:
     inputs:
       deploy:
@@ -94,6 +94,8 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE_NAME }}
+          # No implicit `latest`: every tag below says exactly what it points at.
+          flavor: latest=false
           # sha-1a2b3c4  -> exact commit, what deploys use
           # 1.4.2 / 1.4  -> semantic version for humans and pinning
           # main         -> moving pointer to the newest main build (never deployed by name)
@@ -172,3 +174,32 @@ jobs:
             echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # ----------------------------------------------------------------- deploy
+  deploy-staging:
+    name: Deploy to staging
+    needs: build
+    if: vars.STAGING_DEPLOY_ROLE_ARN != '' && (github.event_name == 'push' || inputs.deploy)
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: staging
+      image: ghcr.io/${{ github.repository_owner }}/pulse:${{ needs.build.outputs.sha_tag }}
+      expected_version: ${{ needs.build.outputs.version }}
+      role_arn: ${{ vars.STAGING_DEPLOY_ROLE_ARN }}
+    permissions:
+      contents: read
+      id-token: write
+
+  deploy-production:
+    name: Deploy to production
+    needs: [build, deploy-staging]
+    if: vars.PRODUCTION_DEPLOY_ROLE_ARN != ''
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: production   # GitHub Environment with required reviewers = manual approval gate
+      image: ghcr.io/${{ github.repository_owner }}/pulse:${{ needs.build.outputs.sha_tag }}
+      expected_version: ${{ needs.build.outputs.version }}
+      role_arn: ${{ vars.PRODUCTION_DEPLOY_ROLE_ARN }}
+    permissions:
+      contents: read
+      id-token: write
