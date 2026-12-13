@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pulse-devops · From source code to an observable, secure deployment</title>
+<meta name="description" content="A Node.js service taken through containerisation, CI/CD with security gates, Terraform on AWS, Kubernetes and a full Prometheus/Grafana/Loki stack, with every claim proven by a CI run.">
+<meta property="og:title" content="pulse-devops">
+<meta property="og:description" content="Source code → distroless image → signed multi-arch release → EC2 via SSM with rollback → Kubernetes with zero-downtime rollouts → Prometheus, Loki, Grafana.">
+<meta property="og:image" content="screenshots/dashboard-application.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1220'/%3E%3Cpath d='M4 17h6l3-8 5 15 3-7h7' fill='none' stroke='%2334d399' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #0b1220;
+    --bg-2: #0f172a;
+    --card: #111a2e;
+    --line: #1f2a44;
+    --text: #e5e9f0;
+    --muted: #94a3b8;
+    --accent: #34d399;
+    --accent-2: #60a5fa;
+    --warn: #fbbf24;
+    --radius: 14px;
+    --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent-2); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: var(--mono); font-size: .88em; background: #16213a; padding: .1em .4em; border-radius: 6px; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+  /* nav */
+  nav.top { position: sticky; top: 0; z-index: 10; background: rgba(11,18,32,.85); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+  nav.top .wrap { display: flex; align-items: center; gap: 24px; height: 58px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); }
+  .brand svg { width: 26px; height: 26px; }
+  nav.top .links { display: flex; gap: 18px; margin-left: auto; font-size: 14px; }
+  nav.top .links a { color: var(--muted); }
+  nav.top .links a:hover { color: var(--text); text-decoration: none; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 10px; font-weight: 600; font-size: 15px; border: 1px solid var(--line); color: var(--text); background: var(--card); }
+  .btn:hover { text-decoration: none; border-color: #2c3b5e; }
+  .btn.primary { background: var(--accent); color: #052e1f; border-color: var(--accent); }
+  .btn.primary:hover { filter: brightness(1.08); }
+
+  /* hero */
+  header.hero { padding: 84px 0 56px; background: radial-gradient(1200px 400px at 20% -10%, rgba(52,211,153,.13), transparent), radial-gradient(900px 400px at 90% 0%, rgba(96,165,250,.12), transparent); }
+  .eyebrow { color: var(--accent); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; font-size: 13px; }
+  h1 { font-size: clamp(34px, 5vw, 56px); line-height: 1.08; margin: 14px 0 18px; letter-spacing: -.02em; }
+  h1 .grad { background: linear-gradient(90deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lede { font-size: 19px; color: var(--muted); max-width: 760px; }
+  .cta { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 28px; }
+  .pipeline { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 40px; font-family: var(--mono); font-size: 13px; }
+  .pipeline span { padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg-2); color: var(--muted); }
+  .pipeline span.arrow { border: 0; background: none; padding: 6px 0; color: #3b4a6b; }
+
+  /* stats */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: -8px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
+  .stat .n { font-size: 32px; font-weight: 800; letter-spacing: -.02em; }
+  .stat .n small { font-size: 16px; color: var(--muted); font-weight: 600; }
+  .stat .l { color: var(--muted); font-size: 14px; margin-top: 4px; }
+  .stat.ok .n { color: var(--accent); }
+
+  section { padding: 72px 0 8px; }
+  h2 { font-size: 30px; letter-spacing: -.01em; margin: 0 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 28px; max-width: 760px; }
+
+  /* step cards */
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; display: flex; flex-direction: column; }
+  .card .num { font-family: var(--mono); color: var(--accent); font-size: 13px; }
+  .card h3 { margin: 6px 0 10px; font-size: 19px; }
+  .card ul { margin: 0 0 14px; padding-left: 18px; color: #cbd5e1; font-size: 15px; }
+  .card li { margin: 4px 0; }
+  .card .proof { margin-top: auto; font-size: 14px; padding-top: 12px; border-top: 1px dashed var(--line); color: var(--muted); }
+  .card .proof b { color: var(--accent); font-weight: 600; }
+
+  /* flow diagram */
+  .flow { background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 26px; overflow-x: auto; }
+  .lane { display: flex; align-items: stretch; gap: 0; min-width: 900px; }
+  .lane + .lane { margin-top: 18px; }
+  .lane .tag { width: 120px; flex: none; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; }
+  .node { flex: 1; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; }
+  .node b { display: block; font-size: 14px; margin-bottom: 2px; }
+  .node span { color: var(--muted); }
+  .node.hl { border-color: rgba(52,211,153,.55); }
+  .node.warn { border-color: rgba(251,191,36,.55); }
+  .arr { width: 28px; flex: none; display: flex; align-items: center; justify-content: center; color: #3b4a6b; font-size: 18px; }
+
+  /* screenshots */
+  .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  figure { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  figure.wide { grid-column: 1 / -1; }
+  figure a { display: block; }
+  figure img { width: 100%; display: block; aspect-ratio: 16 / 9; object-fit: cover; object-position: top; }
+  figure.wide img { aspect-ratio: 16 / 8; }
+  figcaption { padding: 12px 16px; font-size: 14px; color: var(--muted); }
+  figcaption b { color: var(--text); }
+
+  /* terminal */
+  pre.term { background: #070c17; border: 1px solid var(--line); border-radius: var(--radius); padding: 20px 22px; overflow-x: auto; font: 13px/1.6 var(--mono); color: #cbd5e1; margin: 0; }
+  .term .c { color: var(--accent-2); }
+  .term .g { color: var(--accent); font-weight: 700; }
+  .term .m { color: #64748b; }
+
+  /* tables */
+  table { width: 100%; border-collapse: collapse; font-size: 14.5px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; background: var(--bg-2); }
+  tr:last-child td { border-bottom: 0; }
+  td code { white-space: nowrap; }
+
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .note { border: 1px solid rgba(251,191,36,.35); background: rgba(251,191,36,.06); color: #fde68a; border-radius: var(--radius); padding: 14px 18px; font-size: 14.5px; }
+
+  footer { margin-top: 80px; padding: 34px 0 48px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; }
+
+  @media (max-width: 900px) {
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .grid { grid-template-columns: 1fr; }
+    .shots, .two { grid-template-columns: 1fr; }
+    nav.top .links { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="top">
+  <div class="wrap">
+    <a class="brand" href="#">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#111a2e"/><path d="M4 17h6l3-8 5 15 3-7h7" fill="none" stroke="#34d399" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      pulse-devops
+    </a>
+    <div class="links">
+      <a href="#steps">Steps</a>
+      <a href="#architecture">Architecture</a>
+      <a href="#dashboards">Dashboards</a>
+      <a href="#rollout">Zero downtime</a>
+      <a href="#security">Security</a>
+      <a href="https://github.com/fuaadhassaan/pulse-devops">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="eyebrow">DevOps engineering assessment · Fuad Hasan</div>
+    <h1>From source code to a <span class="grad">secure, observable deployment</span>, and proof that it works</h1>
+    <p class="lede">A small Node.js service taken through containerisation, CI/CD with security gates, Terraform on AWS, Kubernetes and a full metrics, logs and alerting stack. Every claim on this page links to the CI run or file that demonstrates it.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/fuaadhassaan/pulse-devops">View the code on GitHub →</a>
+      <a class="btn" href="https://github.com/fuaadhassaan/pulse-devops/actions">Pipeline runs</a>
+      <a class="btn" href="https://github.com/fuaadhassaan/pulse-devops#readme">Full documentation</a>
+    </div>
+    <div class="pipeline" aria-label="Delivery pipeline">
+      <span>git push</span><span class="arrow">→</span>
+      <span>lint · test · scan</span><span class="arrow">→</span>
+      <span>multi-arch image</span><span class="arrow">→</span>
+      <span>sign + SBOM</span><span class="arrow">→</span>
+      <span>GHCR</span><span class="arrow">→</span>
+      <span>EC2 via SSM</span><span class="arrow">→</span>
+      <span>smoke test / rollback</span>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="stats">
+    <div class="stat ok"><div class="n">0 <small>/ 8,912</small></div><div class="l">failed requests during a Kubernetes rolling update and rollback</div></div>
+    <div class="stat"><div class="n">54 <small>MB</small></div><div class="l">distroless image, amd64 + arm64, non-root, signed</div></div>
+    <div class="stat ok"><div class="n">0</div><div class="l">critical vulnerabilities (Trivy blocks the build on any)</div></div>
+    <div class="stat"><div class="n">98.9<small>%</small></div><div class="l">test coverage; 19 app tests, 20 script tests, 5 alert-rule tests</div></div>
+  </div>
+</div>
+
+<section id="steps">
+  <div class="wrap">
+    <h2>What was built</h2>
+    <p class="sub">Six steps from the brief, plus several of the optional extras: Alertmanager to Discord, a Helm chart, Cosign signing with SBOM, and webhook alerts from the health script.</p>
+    <div class="grid">
+      <div class="card">
+        <div class="num">01</div>
+        <h3>Application &amp; container</h3>
+        <ul>
+          <li><code>/</code>, <code>/health</code>, <code>/metrics</code> with request count, error count and a latency histogram</li>
+          <li>Config from env, JSON logs, graceful SIGTERM shutdown</li>
+          <li>Multi-stage, digest-pinned distroless image, UID 65532, HEALTHCHECK, OCI labels</li>
+        </ul>
+        <div class="proof"><b>Proven:</b> a CI smoke test runs the real container and checks healthy, non-root, exit 0 on SIGTERM</div>
+      </div>
+      <div class="card">
+        <div class="num">02</div>
+        <h3>CI/CD with security gates</h3>
+        <ul>
+          <li>PRs: ESLint, tests + coverage floor, hadolint, shellcheck, actionlint, Trivy</li>
+          <li>main: amd64 + arm64 build with layer cache, <code>sha-</code> + semver tags, no <code>latest</code></li>
+          <li>Cosign keyless signature, SBOM, provenance; actions pinned by commit SHA</li>
+        </ul>
+        <div class="proof"><b>Proven:</b> <code>cosign verify</code> passes on the published image</div>
+      </div>
+      <div class="card">
+        <div class="num">03</div>
+        <h3>Terraform on AWS</h3>
+        <ul>
+          <li>EC2 with only port 80 open (no SSH), IMDSv2, encrypted disk</li>
+          <li>Least-privilege role, CloudWatch Logs with retention</li>
+          <li>S3 remote state with native locking; staging and production from one codebase</li>
+        </ul>
+        <div class="proof"><b>Proven:</b> validate, tflint and Trivy IaC scan clean in CI</div>
+      </div>
+      <div class="card">
+        <div class="num">04</div>
+        <h3>Kubernetes</h3>
+        <ul>
+          <li>2+ replicas, <code>maxUnavailable: 0</code>, probes on <code>/health</code>, preStop drain</li>
+          <li>Non-root, read-only filesystem, Pod Security <code>restricted</code></li>
+          <li>HPA, PDB, NetworkPolicy, git-ignored Secret; Helm chart for staging and production</li>
+        </ul>
+        <div class="proof"><b>Proven:</b> update and <code>rollout undo</code> under load, 0 failed requests</div>
+      </div>
+      <div class="card">
+        <div class="num">05</div>
+        <h3>Observability</h3>
+        <ul>
+          <li>Prometheus, Grafana, Loki, Alloy, Node Exporter, cAdvisor, Alertmanager</li>
+          <li>Dashboards and data sources as code; logs beside the error-rate graph</li>
+          <li>7 alert rules with explained thresholds; only Grafana is exposed</li>
+        </ul>
+        <div class="proof"><b>Proven:</b> an injected error spike makes the alert fire after exactly 5 minutes</div>
+      </div>
+      <div class="card">
+        <div class="num">06</div>
+        <h3>Linux automation</h3>
+        <ul>
+          <li><code>system_health.sh</code>: CPU, memory, every disk, load, top processes</li>
+          <li>Thresholds, <code>--json</code>, exit codes 0/1/2/3, log rotation, <code>flock</code></li>
+          <li>Hardened systemd timer every 5 minutes, or cron</li>
+        </ul>
+        <div class="proof"><b>Proven:</b> 20 behaviour tests; ShellCheck clean</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="architecture">
+  <div class="wrap">
+    <h2>How a change reaches production</h2>
+    <p class="sub">One image is built per commit, scanned, signed and promoted. No stored AWS keys, no SSH, and a rollback at every stage that can fail.</p>
+    <div class="flow">
+      <div class="lane">
+        <div class="tag">Pull request</div>
+        <div class="node"><b>Lint</b><span>ESLint · hadolint · shellcheck · actionlint</span></div>
+        <div class="arr">→</div>
+        <div class="node"><b>Test</b><span>unit tests, 80% coverage floor</span></div>
+        <div class="arr">→</div>
+        <div class="node hl"><b>Build + scan</b><span>Trivy fails on CRITICAL</span></div>
+        <div class="arr">→</div>
+        <div class="node"><b>Validate</b><span>Terraform · k8s · Helm · promtool</span></div>
+      </div>
+      <div class="lane">
+        <div class="tag">Release</div>
+        <div class="node"><b>Multi-arch build</b><span>linux/amd64 + linux/arm64</span></div>
+        <div class="arr">→</div>
+        <div class="node"><b>Push to GHCR</b><span>sha-abc1234 · 1.0.0 · 1.0</span></div>
+        <div class="arr">→</div>
+        <div class="node hl"><b>Sign</b><span>Cosign keyless · SBOM · provenance</span></div>
+      </div>
+      <div class="lane">
+        <div class="tag">Deploy</div>
+        <div class="node"><b>GitHub OIDC</b><span>short-lived AWS credentials</span></div>
+        <div class="arr">→</div>
+        <div class="node"><b>SSM Run Command</b><span>deploy.sh on EC2, no SSH</span></div>
+        <div class="arr">→</div>
+        <div class="node"><b>Health + smoke test</b><span>host and external checks</span></div>
+        <div class="arr">→</div>
+        <div class="node warn"><b>Auto-rollback</b><span>previous image restored on failure</span></div>
+      </div>
+      <div class="lane">
+        <div class="tag">Observe</div>
+        <div class="node"><b>Prometheus</b><span>app · host · containers</span></div>
+        <div class="arr">→</div>
+        <div class="node"><b>Alloy → Loki</b><span>parsed JSON logs, low-cardinality labels</span></div>
+        <div class="arr">→</div>
+        <div class="node hl"><b>Grafana</b><span>3 dashboards as code</span></div>
+        <div class="arr">→</div>
+        <div class="node"><b>Alertmanager</b><span>Discord</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="dashboards">
+  <div class="wrap">
+    <h2>Dashboards, captured during a real incident</h2>
+    <p class="sub">CI started the whole stack, injected a 40% error rate and took these screenshots about six minutes in. Click any image for full size.</p>
+    <div class="shots">
+      <figure class="wide">
+        <a href="screenshots/dashboard-application.png"><img src="screenshots/dashboard-application.png" alt="Application dashboard showing the error spike with matching error logs beside it" loading="lazy"></a>
+        <figcaption><b>Application</b>: request rate, error rate and p50/p95/p99 latency, with the matching ERROR log lines right beside the error graph.</figcaption>
+      </figure>
+      <figure>
+        <a href="screenshots/dashboard-host.png"><img src="screenshots/dashboard-host.png" alt="Host dashboard with CPU, memory, disk and network" loading="lazy"></a>
+        <figcaption><b>Host</b>: CPU, memory, disk per mount point, network and load (Node Exporter).</figcaption>
+      </figure>
+      <figure>
+        <a href="screenshots/dashboard-containers.png"><img src="screenshots/dashboard-containers.png" alt="Containers dashboard with memory usage against limits" loading="lazy"></a>
+        <figcaption><b>Containers</b>: CPU and memory per container, and memory as a share of its limit (cAdvisor).</figcaption>
+      </figure>
+      <figure class="wide">
+        <a href="screenshots/alert-rules.png"><img src="screenshots/alert-rules.png" alt="Grafana alert list with PulseHighErrorRate firing" loading="lazy"></a>
+        <figcaption><b>Alerting</b>: <code>PulseHighErrorRate</code> firing. Errors injected 16:43:48, pending 16:44:08, firing 16:49:08: exactly its 5-minute <code>for</code> window.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section id="rollout">
+  <div class="wrap">
+    <h2>Zero-downtime rollout and rollback</h2>
+    <p class="sub">On a real k3d cluster, a client sent requests through the ingress the whole time and counted every response that was not 200. <a href="https://github.com/fuaadhassaan/pulse-devops/blob/main/docs/evidence/k8s-rollout-demo.txt">Full transcript →</a></p>
+    <pre class="term"><span class="m">==== Rolling update 1.0.0 -&gt; 1.1.0 under load ====</span>
+<span class="c">$ kubectl -n pulse set image deployment/pulse pulse=pulse:1.1.0</span>
+deployment.apps/pulse image updated
+<span class="c">$ kubectl -n pulse rollout status deployment/pulse</span>
+deployment "pulse" successfully rolled out
+requests during rollout: 4281, <span class="g">non-200 responses: 0</span>
+ingress serves version: 1.1.0
+
+<span class="m">==== Rollback with kubectl rollout undo under load ====</span>
+<span class="c">$ kubectl -n pulse rollout undo deployment/pulse</span>
+deployment.apps/pulse rolled back
+requests during rollout: 4631, <span class="g">non-200 responses: 0</span>
+ingress serves version: 1.0.0</pre>
+    <p class="sub" style="margin-top:18px">Why it holds: new pods get traffic only after readiness passes; no old pod is removed before a new one is ready (<code>maxUnavailable: 0</code>); a stopping pod keeps serving for 5 seconds while the ingress forgets it; then the app drains in-flight requests on SIGTERM.</p>
+  </div>
+</section>
+
+<section id="alerts">
+  <div class="wrap">
+    <h2>Alerts with a reason behind every threshold</h2>
+    <p class="sub">Each rule is unit-tested with promtool: it must fire when it should and stay quiet when it should.</p>
+    <table>
+      <thead><tr><th>Alert</th><th>Fires when</th><th>For</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td><code>PulseInstanceDown</code></td><td>scrape fails</td><td>1m</td><td>about 4 failed scrapes rule out one slow scrape; a minute down is already visible to users</td></tr>
+        <tr><td><code>PulseHighErrorRate</code></td><td>5xx &gt; 5% and ≥ 0.2 req/s</td><td>5m</td><td>1 user in 20 failing; the traffic floor prevents paging on 1 failure out of 2 requests</td></tr>
+        <tr><td><code>PulseHighLatencyP95</code></td><td>p95 &gt; 500 ms</td><td>10m</td><td>a warning, not a page: slow is not broken</td></tr>
+        <tr><td><code>HostDiskUsageHigh</code> / <code>Critical</code></td><td>disk &gt; 80% / 90%</td><td>15m / 5m</td><td>time to act in working hours, then page before writes fail</td></tr>
+        <tr><td><code>HostHighCpuUsage</code></td><td>CPU &gt; 90%</td><td>15m</td><td>short peaks are normal; sustained saturation is a capacity problem</td></tr>
+        <tr><td><code>ContainerMemoryNearLimit</code></td><td>&gt; 90% of limit</td><td>5m</td><td>the kernel OOM-kills on the working set reaching the limit</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="security">
+  <div class="wrap">
+    <h2>Security by default</h2>
+    <p class="sub">No secrets in the repository, no stored secrets in CI, and nothing running as root.</p>
+    <div class="two">
+      <table>
+        <thead><tr><th>Area</th><th>What is in place</th></tr></thead>
+        <tbody>
+          <tr><td>Secrets</td><td>CI needs none: GHCR uses the job token, AWS uses OIDC. Local secrets live in git-ignored files.</td></tr>
+          <tr><td>Supply chain</td><td>Digest-pinned bases, SHA-pinned actions, Trivy gate, Cosign signature, SBOM, Dependabot.</td></tr>
+          <tr><td>IAM</td><td>The instance can only write its own logs; the deploy role is trusted for this repo and environment only.</td></tr>
+        </tbody>
+      </table>
+      <table>
+        <thead><tr><th>Area</th><th>What is in place</th></tr></thead>
+        <tbody>
+          <tr><td>Network</td><td>EC2: port 80 only, no SSH. Compose: only app and Grafana published. k8s: NetworkPolicy.</td></tr>
+          <tr><td>Runtime</td><td>UID 65532, read-only root filesystem, all capabilities dropped, seccomp, Pod Security <code>restricted</code>.</td></tr>
+          <tr><td>Metadata</td><td>IMDSv2 with hop limit 1, so containers cannot borrow the instance's credentials.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="run">
+  <div class="wrap">
+    <h2>Run it yourself</h2>
+    <p class="sub">Docker with Compose is all you need for the app and the full monitoring stack.</p>
+    <pre class="term"><span class="c">git clone https://github.com/fuaadhassaan/pulse-devops.git &amp;&amp; cd pulse-devops</span>
+<span class="c">cp .env.example .env</span>                       <span class="m"># set GRAFANA_ADMIN_PASSWORD</span>
+<span class="c">docker compose up -d --build --wait</span>        <span class="m"># app on :8080, Grafana on :3000</span>
+<span class="c">docker compose --profile demo up -d</span>        <span class="m"># optional: synthetic traffic</span>
+<span class="c">bash k8s/demo/rollout-demo.sh</span>              <span class="m"># Kubernetes rollout + rollback demo</span></pre>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div>Built by <b style="color:var(--text)">Fuad Hasan</b> · <a href="https://github.com/fuaadhassaan">GitHub</a> · <a href="https://www.linkedin.com/in/md-fuaad-hassaan/">LinkedIn</a></div>
+    <div>Source and full documentation: <a href="https://github.com/fuaadhassaan/pulse-devops">github.com/fuaadhassaan/pulse-devops</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

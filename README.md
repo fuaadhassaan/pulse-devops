@@ -3,6 +3,8 @@
 A small Node.js web service, **pulse**, taken from source code to a production-ready, observable and securely deployed state:
 container → CI/CD with security gates → AWS infrastructure as code → Kubernetes → metrics, logs, dashboards and alerts → server automation.
 
+**Project website:** https://fuaadhassaan.github.io/pulse-devops/
+
 The aim was not only to make each part work but to **prove** that it works. Each claim below points to the CI run or file that shows it.
 
 | Claim | Proof |
